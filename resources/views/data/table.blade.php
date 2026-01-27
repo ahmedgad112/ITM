@@ -72,11 +72,16 @@
 <div class="card modern-card border-0 shadow-sm">
     <div class="card-header modern-card-header bg-white border-bottom d-flex justify-content-between align-items-center">
         <h5 class="mb-0"><i class="bi bi-table text-primary"></i> جميع البيانات</h5>
-        <span class="badge bg-primary rounded-pill">{{ $allRecords->total() }}</span>
+        <div class="d-flex align-items-center gap-2">
+            <button type="button" class="btn btn-sm btn-outline-primary" id="refresh-table-btn" onclick="refreshTable()" title="تحديث البيانات">
+                <i class="bi bi-arrow-clockwise" id="refresh-icon"></i> تحديث
+            </button>
+            <span class="badge bg-primary rounded-pill">{{ $allRecords->total() }}</span>
+        </div>
     </div>
     <div class="card-body p-0">
         <div class="table-responsive table-wrapper">
-            <table class="table table-modern table-hover mb-0 table-striped">
+            <table class="table table-modern table-hover mb-0 table-striped" id="data-table" data-csrf="{{ csrf_token() }}">
                 <thead class="table-light">
                     <tr>
                         <th style="width: 50px;" class="text-center">#</th>
@@ -104,7 +109,7 @@
                         <th style="width: 100px;" class="text-center">إجراءات</th>
                     </tr>
                 </thead>
-                <tbody>
+                <tbody id="data-table-tbody">
                     @forelse($allRecords as $record)
                     <tr class="align-middle">
                         <td data-label="#" class="text-center"><span class="badge bg-secondary">{{ $record->id }}</span></td>
@@ -363,8 +368,151 @@
 </style>
 @endpush
 
+@push('styles')
+<style>
+@keyframes table-row-fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+.table-row-fade-in {
+    animation: table-row-fade-in 0.4s ease-out forwards;
+}
+#refresh-icon.spinning {
+    animation: spin 0.6s linear infinite;
+}
+@keyframes spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+</style>
+@endpush
+
 @push('scripts')
 <script>
+function esc(v) {
+    if (v == null || v === '') return '';
+    const d = document.createElement('div');
+    d.textContent = String(v);
+    return d.innerHTML;
+}
+
+function trunc(s, len) {
+    if (!s) return '';
+    s = String(s);
+    return s.length > len ? s.slice(0, len) + '...' : s;
+}
+
+function buildRow(r) {
+    const ports = trunc(r.ports_list, 30);
+    const portTypes = trunc(r.port_types_list, 20);
+    const active = trunc(r.active_ports_list, 25);
+    const inactive = trunc(r.inactive_ports_list, 25);
+    const floor = r.floor != null ? esc(r.floor) : '-';
+    const office = r.office ? esc(r.office) : '-';
+    const dept = r.department ? esc(r.department) : '-';
+    const deviceType = r.device_type ? `<span class="badge bg-info text-dark">${esc(r.device_type)}</span>` : '<span class="text-muted">-</span>';
+    const empId = r.employee_id ? `<code class="text-dark">${esc(r.employee_id)}</code>` : '<span class="text-muted">-</span>';
+    const mac = r.mac_address ? `<code class="text-primary small">${esc(r.mac_address)}</code>` : '<span class="text-muted">-</span>';
+    const portsTd = r.ports_list
+        ? `<div class="ports-display" title="${esc(r.ports_list)}"><small class="text-muted">${esc(ports)}</small></div>`
+        : '<span class="text-muted">-</span>';
+    const portTypesTd = r.port_types_list
+        ? `<small class="text-muted" title="${esc(r.port_types_list)}">${esc(portTypes)}</small>`
+        : '<span class="text-muted">-</span>';
+    const activeTd = r.active_ports_list
+        ? `<span class="badge bg-success text-white" title="${esc(r.active_ports_list)}">${esc(active)}</span>`
+        : '<span class="text-muted">-</span>';
+    const inactiveTd = r.inactive_ports_list
+        ? `<span class="badge bg-warning text-dark" title="${esc(r.inactive_ports_list)}">${esc(inactive)}</span>`
+        : '<span class="text-muted">-</span>';
+    const phone = r.has_phone
+        ? '<span class="badge bg-success"><i class="bi bi-telephone-fill"></i></span>'
+        : '<span class="badge bg-secondary"><i class="bi bi-x"></i></span>';
+    const phoneId = r.phone_id ? `<code class="text-dark small">${esc(r.phone_id)}</code>` : '<span class="text-muted">-</span>';
+    const phonePort = r.phone_port ? `<span class="badge bg-info text-dark">${esc(r.phone_port)}</span>` : '<span class="text-muted">-</span>';
+    const phonePortType = r.phone_port_type ? `<span class="badge bg-info text-dark">${esc(r.phone_port_type)}</span>` : '<span class="text-muted">-</span>';
+    const printer = r.has_printer
+        ? '<span class="badge bg-success"><i class="bi bi-printer-fill"></i></span>'
+        : '<span class="badge bg-secondary"><i class="bi bi-x"></i></span>';
+    const printerType = r.printer_type ? `<small>${esc(r.printer_type)}</small>` : '<span class="text-muted">-</span>';
+    const printerPort = r.printer_port ? `<span class="badge bg-info text-dark">${esc(r.printer_port)}</span>` : '<span class="text-muted">-</span>';
+    const created = r.created_at ? esc(r.created_at) : '';
+
+    let actions = '<span class="text-muted small">-</span>';
+    if (r.can_edit || r.can_delete) {
+        let btns = '';
+        if (r.can_edit) btns += `<a href="{{ url('/data/edit') }}/${r.id}" class="btn btn-outline-warning btn-sm" title="تعديل"><i class="bi bi-pencil"></i></a>`;
+        if (r.can_delete) {
+            const csrf = document.getElementById('data-table')?.getAttribute('data-csrf') || '';
+            btns += `<form action="{{ url('/data/delete') }}/${r.id}" method="POST" class="d-inline" onsubmit="return confirm('هل أنت متأكد من الحذف؟')">
+                <input type="hidden" name="_token" value="${esc(csrf)}">
+                <input type="hidden" name="_method" value="DELETE">
+                <button type="submit" class="btn btn-outline-danger btn-sm" title="حذف"><i class="bi bi-trash"></i></button>
+            </form>`;
+        }
+        actions = `<div class="btn-group btn-group-sm">${btns}</div>`;
+    }
+
+    return `<tr class="align-middle table-row-fade-in">
+        <td data-label="#" class="text-center"><span class="badge bg-secondary">${esc(r.id)}</span></td>
+        <td data-label="المبني"><strong class="text-primary">${esc(r.building)}</strong></td>
+        <td data-label="الدور" class="text-center">${floor}</td>
+        <td data-label="المكتب">${office}</td>
+        <td data-label="الإدارة">${dept}</td>
+        <td data-label="الموظف"><div class="d-flex align-items-center"><i class="bi bi-person-circle text-primary me-2"></i><span class="fw-medium">${esc(r.employee_name)}</span></div></td>
+        <td data-label="نوع الجهاز">${deviceType}</td>
+        <td data-label="رقم الجهاز">${empId}</td>
+        <td data-label="Mac Address">${mac}</td>
+        <td data-label="البورتات">${portsTd}</td>
+        <td data-label="أنواع البورتات">${portTypesTd}</td>
+        <td data-label="البورتات النشطة">${activeTd}</td>
+        <td data-label="البورتات غير النشطة">${inactiveTd}</td>
+        <td data-label="تليفون" class="text-center">${phone}</td>
+        <td data-label="ID التليفون">${phoneId}</td>
+        <td data-label="بورت التليفون">${phonePort}</td>
+        <td data-label="نوع بورت التليفون" class="text-center">${phonePortType}</td>
+        <td data-label="برينتر" class="text-center">${printer}</td>
+        <td data-label="نوع البرينتر">${printerType}</td>
+        <td data-label="بورت البرينتر">${printerPort}</td>
+        <td data-label="من أدخل"><small class="text-muted">${esc(r.entered_by)}</small></td>
+        <td data-label="التاريخ" class="text-center"><small class="text-muted">${created}</small></td>
+        <td data-label="إجراءات" class="text-center">${actions}</td>
+    </tr>`;
+}
+
+function renderEmpty() {
+    return `<tr class="table-row-fade-in"><td colspan="23" class="text-center py-5"><div class="text-muted"><i class="bi bi-inbox" style="font-size: 3rem;"></i><p class="mt-3">لا توجد بيانات</p></div></td></tr>`;
+}
+
+function refreshTable() {
+    const tbody = document.getElementById('data-table-tbody');
+    const refreshBtn = document.getElementById('refresh-table-btn');
+    const refreshIcon = document.getElementById('refresh-icon');
+    
+    if (!tbody) return;
+    
+    if (refreshIcon) refreshIcon.classList.add('spinning');
+    if (refreshBtn) refreshBtn.disabled = true;
+    
+    fetch('{{ route("fetch.table.data") }}', { headers: { 'Accept': 'application/json' } })
+        .then(function(res) { return res.json(); })
+        .then(function(json) {
+            const data = json.data || [];
+            if (data.length === 0) {
+                tbody.innerHTML = renderEmpty();
+            } else {
+                tbody.innerHTML = data.map(buildRow).join('');
+            }
+        })
+        .catch(function() {
+            console.error('فشل تحديث البيانات');
+        })
+        .finally(function() {
+            if (refreshIcon) refreshIcon.classList.remove('spinning');
+            if (refreshBtn) refreshBtn.disabled = false;
+        });
+}
+
 function clearAllData() {
     if (confirm('هل أنت متأكد من حذف جميع البيانات؟ هذا الإجراء لا يمكن التراجع عنه!')) {
         if (confirm('تأكيد نهائي: هل أنت متأكد تماماً؟')) {

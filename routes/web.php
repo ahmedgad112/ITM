@@ -7,6 +7,7 @@ use App\Http\Controllers\DataCollectController;
 use App\Http\Controllers\ImportExportController;
 use App\Http\Controllers\UserManagementController;
 use App\Http\Controllers\SettingsController;
+use App\Http\Controllers\UpdateController;
 use App\Http\Middleware\AdminMiddleware;
 use App\Http\Middleware\SupportMiddleware;
 use App\Http\Middleware\ManagerMiddleware;
@@ -39,6 +40,7 @@ Route::middleware('permission:add_data')->group(function () {
 // Data Management Routes
 Route::middleware('permission:view_all_data')->group(function () {
     Route::get('/data/table', [DashboardController::class, 'dataTable'])->name('data.table');
+    Route::get('/fetch-table-data', [UpdateController::class, 'fetchTableData'])->name('fetch.table.data');
 });
 
 // Data Edit Routes

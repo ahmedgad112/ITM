@@ -181,6 +181,9 @@
     <div class="card-header modern-card-header bg-white border-bottom d-flex justify-content-between align-items-center">
         <h5 class="mb-0"><i class="bi bi-list-ul text-primary"></i> آخر 10 سجلات</h5>
         <div>
+            <button type="button" class="btn btn-sm btn-outline-primary" id="refresh-dashboard-btn" onclick="refreshDashboardCards()" title="تحديث البيانات">
+                <i class="bi bi-arrow-clockwise" id="refresh-dashboard-icon"></i> تحديث
+            </button>
             <a href="{{ route('data.collect') }}" class="btn btn-sm btn-primary">
                 <i class="bi bi-plus-circle"></i> إضافة بيانات
             </a>
@@ -190,7 +193,7 @@
         </div>
     </div>
     <div class="card-body">
-        <div class="row g-3">
+        <div class="row g-3" id="dashboard-last-records" data-csrf="{{ csrf_token() }}">
             @forelse($lastRecords as $record)
             <div class="col-md-6">
                 <div class="card data-card h-100 border">
@@ -272,4 +275,142 @@
         </div>
     </div>
 </div>
+
+@push('styles')
+<style>
+@keyframes card-fade-in {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+.dashboard-card-fade-in {
+    animation: card-fade-in 0.4s ease-out forwards;
+}
+#refresh-dashboard-icon.spinning {
+    animation: spin 0.6s linear infinite;
+}
+@keyframes spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+</style>
+@endpush
+
+@push('scripts')
+<script>
+function esc(v) {
+    if (v == null || v === '') return '';
+    const d = document.createElement('div');
+    d.textContent = String(v);
+    return d.innerHTML;
+}
+
+function buildCard(r) {
+    const floor = r.floor != null ? ` - <strong>الدور:</strong> ${esc(r.floor)}` : '';
+    const office = r.office ? ` - <strong>المكتب:</strong> ${esc(r.office)}` : '';
+    const mac = r.mac_address ? ` - <strong>MAC:</strong> ${esc(r.mac_address)}` : '';
+    const deviceType = r.device_type ? `<span class="badge bg-info">${esc(r.device_type)}</span>` : '';
+    const activePorts = r.active_ports_list ? `
+        <div class="mb-2">
+            <i class="bi bi-check-circle text-success"></i> <strong>البورتات النشطة:</strong> 
+            <span class="badge bg-success">${esc(r.active_ports_list)}</span>
+        </div>` : '';
+    const phone = r.has_phone ? `
+        <div class="mb-2">
+            <i class="bi bi-telephone text-success"></i> <strong>تليفون:</strong> ${esc(r.phone_id || '-')} (${esc(r.phone_port || '-')})
+        </div>` : '';
+    const printer = r.has_printer ? `
+        <div class="mb-2">
+            <i class="bi bi-printer text-info"></i> <strong>برينتر:</strong> ${esc(r.printer_type || '-')} (${esc(r.printer_port || '-')})
+        </div>` : '';
+
+    let footer = '';
+    const canEdit = {{ auth()->user()->hasPermission('edit_data') ? 'true' : 'false' }};
+    const canDelete = {{ auth()->user()->hasPermission('delete_data') ? 'true' : 'false' }};
+    if (canEdit || canDelete) {
+        let btns = '';
+        if (canEdit) btns += `<a href="{{ url('/data/edit') }}/${r.id}" class="btn btn-sm btn-outline-warning"><i class="bi bi-pencil"></i> تعديل</a>`;
+        if (canDelete) {
+            const csrf = document.getElementById('dashboard-last-records')?.getAttribute('data-csrf') || '';
+            btns += `<form action="{{ url('/data/delete') }}/${r.id}" method="POST" class="d-inline flex-fill" onsubmit="return confirm('هل أنت متأكد من الحذف؟')">
+                <input type="hidden" name="_token" value="${esc(csrf)}">
+                <input type="hidden" name="_method" value="DELETE">
+                <button type="submit" class="btn btn-sm btn-outline-danger w-100"><i class="bi bi-trash"></i> حذف</button>
+            </form>`;
+        }
+        footer = `<div class="card-footer bg-white border-top"><div class="btn-group w-100">${btns}</div></div>`;
+    }
+
+    return `<div class="col-md-6 dashboard-card-fade-in">
+        <div class="card data-card h-100 border">
+            <div class="card-body">
+                <div class="d-flex justify-content-between align-items-start mb-3">
+                    <h6 class="card-title mb-0">
+                        <i class="bi bi-person-circle text-primary"></i> ${esc(r.employee_name)}
+                    </h6>
+                    ${deviceType}
+                </div>
+                <div class="mb-2">
+                    <i class="bi bi-building text-muted"></i> <strong>المبني:</strong> ${esc(r.building)}${floor}${office}
+                </div>
+                <div class="mb-2">
+                    <i class="bi bi-hdd text-muted"></i> <strong>رقم الجهاز:</strong> ${r.employee_id ? esc(r.employee_id) : '-'}${mac}
+                </div>
+                <div class="mb-2">
+                    <i class="bi bi-ethernet text-muted"></i> <strong>البورتات:</strong> 
+                    <small class="text-muted">${esc(r.ports_list || '-')}</small>
+                </div>
+                ${activePorts}
+                ${phone}
+                ${printer}
+                <div class="mt-3 pt-3 border-top">
+                    <small class="text-muted">
+                        <i class="bi bi-person-check"></i> ${esc(r.entered_by)} - 
+                        <i class="bi bi-calendar"></i> ${esc(r.created_at || '')}
+                    </small>
+                </div>
+            </div>
+            ${footer}
+        </div>
+    </div>`;
+}
+
+function renderEmpty() {
+    return `<div class="col-12 dashboard-card-fade-in">
+        <div class="alert alert-info text-center py-5">
+            <i class="bi bi-inbox" style="font-size: 3rem;"></i>
+            <p class="mt-3 mb-0">لا توجد بيانات</p>
+        </div>
+    </div>`;
+}
+
+function refreshDashboardCards() {
+    const container = document.getElementById('dashboard-last-records');
+    const refreshBtn = document.getElementById('refresh-dashboard-btn');
+    const refreshIcon = document.getElementById('refresh-dashboard-icon');
+    
+    if (!container) return;
+    
+    if (refreshIcon) refreshIcon.classList.add('spinning');
+    if (refreshBtn) refreshBtn.disabled = true;
+    
+    fetch('{{ route("fetch.table.data") }}', { headers: { 'Accept': 'application/json' } })
+        .then(function(res) { return res.json(); })
+        .then(function(json) {
+            const data = json.data || [];
+            if (data.length === 0) {
+                container.innerHTML = renderEmpty();
+            } else {
+                container.innerHTML = data.map(buildCard).join('');
+            }
+        })
+        .catch(function() {
+            console.error('فشل تحديث البيانات');
+        })
+        .finally(function() {
+            if (refreshIcon) refreshIcon.classList.remove('spinning');
+            if (refreshBtn) refreshBtn.disabled = false;
+        });
+}
+</script>
+@endpush
 @endsection
